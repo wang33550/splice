@@ -317,11 +317,24 @@ func tailLoop(ctx context.Context, w *Watcher, marker MarkerInfo, path string) e
 	if err != nil {
 		return fmt.Errorf("read offset: %w", err)
 	}
+	storedPath, err := st.LastRolloutPath()
+	if err != nil {
+		return fmt.Errorf("read rollout path: %w", err)
+	}
 	currentSize, err := fileSize(path)
 	if err != nil {
 		return err
 	}
-	startOffset, currentSize = w.reconcileRolloutCursor(st, marker.SessionID, path, startOffset, currentSize)
+	if storedPath != "" && storedPath != path {
+		w.Logger("splice codex-watch: %s switched rollout file; preserving live trail and reading new file from start", marker.SessionID)
+		w.dropSessionPending(marker.SessionID)
+		startOffset = 0
+		if err := st.SetRolloutCursorForPath(path, 0, ""); err != nil {
+			w.Logger("splice codex-watch: persist switched rollout path: %v", err)
+		}
+	} else {
+		startOffset, currentSize = w.reconcileRolloutCursor(st, marker.SessionID, path, startOffset, currentSize)
+	}
 
 	// Initial replay from startOffset to current EOF.
 	var initial []Event
@@ -413,7 +426,7 @@ func persistRolloutCursor(st *store.Store, path string, offset int64) error {
 	if err != nil {
 		return err
 	}
-	return st.SetRolloutCursor(offset, hash)
+	return st.SetRolloutCursorForPath(path, offset, hash)
 }
 
 func fileSize(path string) (int64, error) {
@@ -580,9 +593,13 @@ func rolloutCallID(callID string) string {
 }
 
 func (w *Watcher) handleCompaction(st *store.Store, sessionID string, ev Event) {
-	rows, err := st.FreezePreCompact()
+	rows, skipped, err := st.FreezePreCompactIfNonEmpty()
 	if err != nil {
 		w.Logger("splice codex-watch: freeze: %v", err)
+		return
+	}
+	if skipped {
+		w.Logger("splice codex-watch: skipped duplicate/empty compaction for session %s", sessionID)
 		return
 	}
 	w.Logger("splice codex-watch: froze %d trail events for session %s",
@@ -592,14 +609,11 @@ func (w *Watcher) handleCompaction(st *store.Store, sessionID string, ev Event) 
 	//        snapshot_at column anymore.
 }
 
-// toolNameForStore folds Codex's "shell" tool into "Bash" so the trail rows
-// are interchangeable with Claude Code's data and the fence rule treats them
-// identically.
+// toolNameForStore folds Codex's shell tool aliases into "Bash" so the trail
+// rows are interchangeable with Claude Code's data and the fence rule treats
+// them identically.
 func toolNameForStore(name string) string {
-	if name == "shell" {
-		return "Bash"
-	}
-	return name
+	return CanonicalToolName(name)
 }
 
 // CompactStdoutLogger writes watcher diagnostics in a stable single-line

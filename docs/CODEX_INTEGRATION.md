@@ -117,6 +117,11 @@ The watcher is also defensive about normal file lifecycle edges:
 
 - If a rollout file is truncated or replaced, splice drops that session's
   in-memory pending call map and replays the current file from byte 0.
+- If a newer rollout file appears for the same `session_id` (such as paginated
+  rollout windows), splice switches the tail to the new file while preserving the
+  accumulated `live_trail` across the file boundary, and ignores duplicate
+  empty compaction markers so `type: "compacted"` + `event_msg: context_compacted`
+  do not overwrite the snapshot.
 - If a watched rollout temporarily disappears and later comes back, the global
   refresh loop restarts that session's tail.
 - If multiple rollout files match a session id, splice chooses the newest
@@ -148,6 +153,7 @@ Example:
 ```json
 {
   "ask_on_intercept": true,
+  "language": "en",
   "snapshot_eviction_after": 20,
   "never_cache_bash_patterns": ["./check_sim_status", "tail sim.log"],
   "force_cache_bash_patterns": ["./run_eval --suite stable"],

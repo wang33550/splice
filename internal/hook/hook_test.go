@@ -100,6 +100,7 @@ func TestLabelFor(t *testing.T) {
 	}{
 		{"nil", "Bash", nil, ""},
 		{"bash command", "Bash", map[string]any{"command": "npm test"}, "npm test"},
+		{"bash cmd alias", "Bash", map[string]any{"cmd": "go test ./..."}, "go test ./..."},
 		{"read path", "Read", map[string]any{"file_path": "/tmp/a.go"}, "/tmp/a.go"},
 		{"write path", "Write", map[string]any{"file_path": "/tmp/a.go"}, "/tmp/a.go"},
 		{"edit path", "Edit", map[string]any{"file_path": "/tmp/a.go"}, "/tmp/a.go"},
@@ -173,3 +174,27 @@ func TestExtractExitCode(t *testing.T) {
 }
 
 func intPtr(n int) *int { return &n }
+
+func TestIsSubagentEvent(t *testing.T) {
+	if (PreToolUseInput{}).IsSubagentEvent() {
+		t.Fatal("empty PreToolUseInput should not be subagent")
+	}
+	if !(PreToolUseInput{AgentID: "agent-1"}).IsSubagentEvent() {
+		t.Fatal("agent_id should mark PreToolUseInput as subagent")
+	}
+	if !(PostToolUseInput{AgentType: "Explore"}).IsSubagentEvent() {
+		t.Fatal("agent_type should mark PostToolUseInput as subagent")
+	}
+	if !(PreCompactInput{AgentTranscriptPath: "/tmp/sess/subagents/agent-1.jsonl"}).IsSubagentEvent() {
+		t.Fatal("agent_transcript_path should mark PreCompactInput as subagent")
+	}
+	if !(PreCompactInput{IsSubagent: true}).IsSubagentEvent() {
+		t.Fatal("is_subagent should mark PreCompactInput as subagent")
+	}
+	if !(SessionStartInput{TranscriptPath: `C:\Users\me\.claude\proj\sess\subagents\agent-2.jsonl`}).IsSubagentEvent() {
+		t.Fatal("subagents transcript_path should mark SessionStartInput as subagent")
+	}
+	if (SessionStartInput{TranscriptPath: "/tmp/proj/sess.jsonl"}).IsSubagentEvent() {
+		t.Fatal("main transcript_path should not mark SessionStartInput as subagent")
+	}
+}

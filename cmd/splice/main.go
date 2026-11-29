@@ -46,7 +46,7 @@ import (
 	"github.com/wang33550/splice/internal/store"
 )
 
-const version = "0.5.2"
+const version = "0.5.3"
 
 func main() {
 	if len(os.Args) < 2 {
@@ -191,6 +191,9 @@ func runCodexPreToolUseWith(stdout io.Writer) error {
 	out := hook.CodexPreToolUseOutput{
 		HookSpecificOutput: hook.CodexPreToolUseHookOutput{HookEventName: "PreToolUse"},
 	}
+	if in.IsSubagentEvent() {
+		return writeJSON(stdout, out)
+	}
 
 	canonName := codexCanonicalToolName(in.ToolName)
 	canonical, hash, err := fingerprint.ComputeScoped(canonName, in.ToolInput, store.ProjectKey(in.Cwd))
@@ -237,6 +240,7 @@ func runCodexPreToolUseWith(stdout io.Writer) error {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "splice: warn: load config:", err)
 		cfg.AskOnIntercept = true
+		cfg.Language = config.DefaultLanguage
 		cfg.SnapshotEvictionAfter = config.DefaultSnapshotEvictionAfter
 	}
 
@@ -283,7 +287,7 @@ func runCodexPreToolUseWith(stdout io.Writer) error {
 		}
 		clearPendingID(in.SessionID, hash)
 	}
-	emitCodexHitDecision(&out, hit, in, cfg.AskOnIntercept)
+	emitCodexHitDecision(&out, hit, in, cfg.AskOnIntercept, inject.NormalizeLang(cfg.Language))
 	return writeJSON(stdout, out)
 }
 
@@ -299,6 +303,9 @@ func runCodexPostToolUse() error {
 	var in hook.PostToolUseInput
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return fmt.Errorf("decode stdin: %w", err)
+	}
+	if in.IsSubagentEvent() {
+		return nil
 	}
 
 	canonName := codexCanonicalToolName(in.ToolName)
@@ -373,14 +380,11 @@ func runCodexPostToolUse() error {
 	return nil
 }
 
-// codexCanonicalToolName folds Codex's "shell" alias to "Bash" so trail
+// codexCanonicalToolName folds Codex's shell tool aliases to "Bash" so trail
 // entries from rollout files (via codex-watch) and runtime hooks share the
 // same tool_name index.
 func codexCanonicalToolName(name string) string {
-	if name == "shell" {
-		return "Bash"
-	}
-	return name
+	return codex.CanonicalToolName(name)
 }
 
 func runCodexWatch(args []string) error {
@@ -492,6 +496,9 @@ func runPreToolUseWith(stdout io.Writer) error {
 	out := hook.PreToolUseOutput{
 		HookSpecificOutput: hook.PreToolUseHookOutput{HookEventName: "PreToolUse"},
 	}
+	if in.IsSubagentEvent() {
+		return writeJSON(stdout, out)
+	}
 
 	canonical, hash, err := fingerprint.ComputeScoped(in.ToolName, in.ToolInput, store.ProjectKey(in.Cwd))
 	if err != nil {
@@ -537,6 +544,7 @@ func runPreToolUseWith(stdout io.Writer) error {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "splice: warn: load config:", err)
 		cfg.AskOnIntercept = true
+		cfg.Language = config.DefaultLanguage
 		cfg.SnapshotEvictionAfter = config.DefaultSnapshotEvictionAfter
 	}
 
@@ -584,7 +592,7 @@ func runPreToolUseWith(stdout io.Writer) error {
 		}
 		clearPendingID(in.SessionID, hash)
 	}
-	emitHitDecision(&out, hit, in, cfg.AskOnIntercept)
+	emitHitDecision(&out, hit, in, cfg.AskOnIntercept, inject.NormalizeLang(cfg.Language))
 	return writeJSON(stdout, out)
 }
 
@@ -694,67 +702,37 @@ func bashPatternMatches(pattern, command string) bool {
 //     not deny because the model may genuinely need to re-launch.
 //   - cfgAsk + not bypass: ask the user via Claude's permission prompt.
 //   - else (bypass mode or ask disabled): deny + inject cached output.
-//
-// emitHitDecision translates a HitResult into the right Claude-shaped hook
-// response. Codex shares the same logic via emitCodexHitDecision below.
-//
-// Three branches:
-//
-//   - InFlight=true: notify-only (no permission decision). Caller must
-//     not deny because the model may genuinely need to re-launch.
-//   - cfgAsk + not bypass: ask the user via Claude's permission prompt.
-//   - else (bypass mode or ask disabled): deny + inject cached output.
-func emitHitDecision(out *hook.PreToolUseOutput, hit *store.HitResult, in hook.PreToolUseInput, cfgAsk bool) {
-	entry := hit.Entry
-	ago := time.Since(entry.RecordedAt)
-	label := pickLabel(entry.Label, in.ToolName, in.ToolInput)
-
-	if hit.InFlight {
-		out.HookSpecificOutput.AdditionalContext = inject.FormatInFlight(
-			entry.ToolName, label, ago, toEventDescriptors(hit.AfterEvents),
-		)
-		return
+func emitHitDecision(out *hook.PreToolUseOutput, hit *store.HitResult, in hook.PreToolUseInput, cfgAsk bool, lang inject.Lang) {
+	decision, reason, additional := buildHitDecision(hit, in, cfgAsk, lang)
+	if decision != "" {
+		out.HookSpecificOutput.PermissionDecision = decision
+		out.HookSpecificOutput.PermissionDecisionReason = reason
 	}
-
-	var ec *int
-	if entry.ExitCode.Valid {
-		v := int(entry.ExitCode.Int64)
-		ec = &v
-	}
-
-	if cfgAsk && !in.IsBypassMode() {
-		out.HookSpecificOutput.PermissionDecision = "ask"
-		out.HookSpecificOutput.PermissionDecisionReason = inject.FormatAskReason(
-			entry.ToolName, label, ec, ago, entry.Output,
-		)
-		out.HookSpecificOutput.AdditionalContext = inject.FormatTerminalHitContext(
-			entry.ToolName, label, ec, ago, entry.Output, toEventDescriptors(hit.AfterEvents),
-		)
-		return
-	}
-	reason := "splice: cache hit (post-compact, fence-clear)"
-	if in.IsBypassMode() {
-		reason = "splice: cache hit; bypass mode detected, ask path unavailable"
-	}
-	out.HookSpecificOutput.PermissionDecision = "deny"
-	out.HookSpecificOutput.PermissionDecisionReason = reason
-	out.HookSpecificOutput.AdditionalContext = inject.FormatTerminalHitContext(
-		entry.ToolName, label, ec, ago, entry.Output, toEventDescriptors(hit.AfterEvents),
-	)
+	out.HookSpecificOutput.AdditionalContext = additional
 }
 
 // emitCodexHitDecision is the Codex twin of emitHitDecision. Same three
 // branches, different output schema (decision: { behavior, reason }).
-func emitCodexHitDecision(out *hook.CodexPreToolUseOutput, hit *store.HitResult, in hook.PreToolUseInput, cfgAsk bool) {
+func emitCodexHitDecision(out *hook.CodexPreToolUseOutput, hit *store.HitResult, in hook.PreToolUseInput, cfgAsk bool, lang inject.Lang) {
+	decision, reason, additional := buildHitDecision(hit, in, cfgAsk, lang)
+	if decision != "" {
+		out.HookSpecificOutput.Decision = &hook.CodexDecision{
+			Behavior: decision,
+			Reason:   reason,
+		}
+	}
+	out.HookSpecificOutput.AdditionalContext = additional
+}
+
+func buildHitDecision(hit *store.HitResult, in hook.PreToolUseInput, cfgAsk bool, lang inject.Lang) (decision, reason, additional string) {
 	entry := hit.Entry
 	ago := time.Since(entry.RecordedAt)
 	label := pickLabel(entry.Label, in.ToolName, in.ToolInput)
 
 	if hit.InFlight {
-		out.HookSpecificOutput.AdditionalContext = inject.FormatInFlight(
-			entry.ToolName, label, ago, toEventDescriptors(hit.AfterEvents),
+		return "", "", inject.FormatInFlightWithLang(
+			lang, entry.ToolName, label, ago, toEventDescriptors(hit.AfterEvents),
 		)
-		return
 	}
 
 	var ec *int
@@ -763,27 +741,17 @@ func emitCodexHitDecision(out *hook.CodexPreToolUseOutput, hit *store.HitResult,
 		ec = &v
 	}
 
+	additional = inject.FormatTerminalHitContextWithLang(
+		lang, entry.ToolName, label, ec, ago, entry.Output, toEventDescriptors(hit.AfterEvents),
+	)
 	if cfgAsk && !in.IsBypassMode() {
-		out.HookSpecificOutput.Decision = &hook.CodexDecision{
-			Behavior: "ask",
-			Reason:   inject.FormatAskReason(entry.ToolName, label, ec, ago, entry.Output),
-		}
-		out.HookSpecificOutput.AdditionalContext = inject.FormatTerminalHitContext(
-			entry.ToolName, label, ec, ago, entry.Output, toEventDescriptors(hit.AfterEvents),
-		)
-		return
+		return "ask", inject.FormatAskReasonWithLang(lang, entry.ToolName, label, ec, ago, entry.Output), additional
 	}
-	reason := "splice: cache hit (post-compact, fence-clear)"
+	reason = "splice: cache hit (post-compact, fence-clear)"
 	if in.IsBypassMode() {
 		reason = "splice: cache hit; bypass mode detected, ask path unavailable"
 	}
-	out.HookSpecificOutput.Decision = &hook.CodexDecision{
-		Behavior: "deny",
-		Reason:   reason,
-	}
-	out.HookSpecificOutput.AdditionalContext = inject.FormatTerminalHitContext(
-		entry.ToolName, label, ec, ago, entry.Output, toEventDescriptors(hit.AfterEvents),
-	)
+	return "deny", reason, additional
 }
 
 // toEventDescriptors converts store TrailEntry slice into the lightweight
@@ -853,6 +821,9 @@ func runPostToolUse() error {
 	var in hook.PostToolUseInput
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return fmt.Errorf("decode stdin: %w", err)
+	}
+	if in.IsSubagentEvent() {
+		return nil
 	}
 
 	canonical, hash, err := fingerprint.ComputeScoped(in.ToolName, in.ToolInput, store.ProjectKey(in.Cwd))
@@ -968,6 +939,14 @@ func runPreCompact() error {
 	if in.SessionID == "" {
 		return errors.New("pre-compact: missing session_id")
 	}
+	if in.IsSubagentEvent() {
+		fmt.Fprintf(os.Stderr, "splice: skipping pre-compact for subagent in session %s\n", in.SessionID)
+		return nil
+	}
+	if isLikelySubagentCompaction(in, time.Now()) {
+		fmt.Fprintf(os.Stderr, "splice: skipping likely subagent pre-compact in session %s (recent subagent transcript)\n", in.SessionID)
+		return nil
+	}
 
 	st, err := store.OpenSession(in.SessionID)
 	if err != nil {
@@ -981,6 +960,47 @@ func runPreCompact() error {
 	}
 	fmt.Fprintf(os.Stderr, "splice: froze %d trail events for session %s\n", rows, in.SessionID)
 	return nil
+}
+
+// isLikelySubagentCompaction mitigates Claude Code issue #91910 where a
+// subagent's auto-compaction fires PreCompact with the parent's session_id
+// and transcript_path and omits agent_id / agent_type. When trigger != manual,
+// if a subagent transcript under <transcript_dir>/<session>/subagents/*.jsonl
+// was updated within [now-5s, now+2s] and at least 1s newer than the main
+// transcript, treat this PreCompact as belonging to the subagent.
+func isLikelySubagentCompaction(in hook.PreCompactInput, now time.Time) bool {
+	if strings.EqualFold(strings.TrimSpace(in.Trigger), "manual") {
+		return false
+	}
+	tp := strings.TrimSpace(in.TranscriptPath)
+	if tp == "" {
+		return false
+	}
+	mainInfo, err := os.Stat(tp)
+	if err != nil {
+		return false
+	}
+	subDir := filepath.Join(strings.TrimSuffix(tp, filepath.Ext(tp)), "subagents")
+	entries, err := os.ReadDir(subDir)
+	if err != nil {
+		return false
+	}
+	winStart := now.Add(-5 * time.Second)
+	winEnd := now.Add(2 * time.Second)
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".jsonl") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		subMod := info.ModTime()
+		if !subMod.Before(winStart) && !subMod.After(winEnd) && subMod.Sub(mainInfo.ModTime()) >= time.Second {
+			return true
+		}
+	}
+	return false
 }
 
 // ---------------------------------------------------------------------
@@ -1008,6 +1028,9 @@ func runSessionStartWithWatcher(autoWatch bool) error {
 	}
 	if in.SessionID == "" {
 		return errors.New("session-start: missing session_id")
+	}
+	if in.IsSubagentEvent() {
+		return nil
 	}
 
 	// On /clear: clear this session's trail state. Model just lost its

@@ -50,6 +50,8 @@ func normalizeBash(args any) any {
 	}
 	if cmd, ok := m["command"].(string); ok {
 		m["command"] = strings.TrimSpace(cmd)
+	} else if cmd, ok := m["cmd"].(string); ok {
+		m["cmd"] = strings.TrimSpace(cmd)
 	}
 	return m
 }

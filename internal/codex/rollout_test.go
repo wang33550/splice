@@ -470,3 +470,43 @@ func TestFmtErrWrapsPathAndCause(t *testing.T) {
 		t.Fatalf("FmtErr text = %q", err.Error())
 	}
 }
+
+func TestParseCodexCompactedAndEventMsgCompaction(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "codex-0137.jsonl")
+	content := `{"timestamp":"2026-11-19T15:02:09.329Z","type":"compacted","payload":{"window_number":2,"replacement_history":[]}}
+{"timestamp":"2026-11-19T15:02:09.400Z","type":"event_msg","payload":{"type":"context_compacted"}}
+{"timestamp":"2026-11-19T15:02:10.000Z","type":"event_msg","payload":{"type":"task_complete"}}
+{"timestamp":"2026-11-19T15:02:11.000Z","type":"response_item","payload":{"type":"function_call","call_id":"c1","name":"shell","arguments":"{\"command\":\"npm test\"}"}}
+`
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	events, err := ReadAll(p, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 4 {
+		t.Fatalf("got %d events, want 4", len(events))
+	}
+	if events[0].Kind != KindCompaction || events[0].Compaction == nil {
+		t.Fatalf("top-level compacted event not recognized: %+v", events[0])
+	}
+	if events[1].Kind != KindCompaction || events[1].Compaction == nil {
+		t.Fatalf("event_msg context_compacted not recognized: %+v", events[1])
+	}
+	if events[2].Kind != KindUnknown {
+		t.Fatalf("event_msg task_complete should remain KindUnknown, got %v", events[2].Kind)
+	}
+	off, err := FindLastCompactionOffset(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tail, err := ReadFromOffset(p, off)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tail) != 2 || tail[1].Kind != KindToolCall {
+		t.Fatalf("unexpected tail after FindLastCompactionOffset: %+v", tail)
+	}
+}

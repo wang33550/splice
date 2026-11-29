@@ -136,6 +136,8 @@ The runtime contract is:
 | S12 | CLI one terminal with one conversation | SessionStart, tool result, compaction, and duplicate recovery all stay inside one session | `TestCliSingleTerminalSingleSessionFlow` |
 | S13 | CLI multiple terminals in the same project | Each terminal conversation has its own `session_id`, DB, cooldown, and recovered context | `TestCliMultipleTerminalsSameProjectDifferentSessions`, `TestGlobalWatcherCoversMultipleCliTerminalsInSameProject` |
 | S14 | Same desktop conversation repeats the same Bash command after switching projects | Storage still follows `session_id`, but command identity is scoped by project cwd so project A results are not reused in project B | `TestSameSessionDifferentProjectDoesNotReuseScopedBashResult`, `TestWatcherUsesRolloutCwdForHistoricalProjectScope` |
+| S15 | Claude Code subagent hooks carry `agent_id` / `agent_type` / `agent_transcript_path` / `is_subagent` / `/subagents/` path | Pass through without touching parent `live_trail`, `pre_compact_trail`, eviction counter, or clear state | `TestSubagentPreCompactExplicitFieldsIgnored`, `TestSubagentPrePostAndSessionStartIgnored`, `TestIsSubagentEvent` |
+| S16 | Claude Code subagent auto-compaction fires `PreCompact` without agent fields (Issue #91910) | Recent sibling `subagents/*.jsonl` mtime guard skips premature freeze while preserving manual and fresh-main compaction | `TestSubagentPreCompactHeuristic91910Ignored` |
 
 ## Store And Persistence
 
@@ -173,6 +175,8 @@ The runtime contract is:
 | W17 | Old active-session marker has no rollout file | Remove stale orphan marker after TTL; keep fresh markers for late rollout discovery | `TestWatcherRemovesStaleOrphanMarkerWithoutRollout`, `TestWatcherKeepsFreshMarkerWithoutRollout` |
 | W18 | Multiple rollout files match one session id | Choose the newest matching rollout file | `TestFindRolloutFileChoosesNewestMatch` |
 | W19 | A newer rollout file appears for an already-tailed session | Refresh restarts the tail on the newer file and replays it from a safe cursor | `TestWatcherRefreshSwitchesToNewerRolloutFile` |
+| W20 | Codex emits `type: "compacted"` followed by `event_msg: context_compacted` | Both compaction shapes are recognized; second empty compaction skips freeze without wiping the snapshot | `TestParseCodexCompactedAndEventMsgCompaction`, `TestWatcherHandlesCodexCompactedAndDuplicateEventMsg` |
+| W21 | Codex paginated rollout switches to a new file before compaction | Watcher preserves accumulated `live_trail` across file switch and freezes pre-compaction work cleanly | `TestWatcherPaginatedRolloutPreservesLiveTrailAcrossCompaction` |
 
 ## Installation And Config
 
@@ -184,6 +188,7 @@ The runtime contract is:
 | G04 | Empty config | Defaults | `TestLoadEmptyFileIsValid` |
 | G05 | Never-cache patterns load | Patterns available in runtime config | `TestLoadNeverCacheBashPatterns` |
 | G06 | Projectless desktop conversation with only global config | Global config still controls hook decisions | `TestProjectlessConversationUsesGlobalConfig` |
+| G07 | Configurable runtime prompt language (`en` default, `zh` optional) | Defaults to English; `"zh"` / `"zh-CN"` emits Chinese prompts and context | `TestLoadLanguageNormalizationAndOverride`, `TestConfigLanguageChinese`, `TestFormatDenyHitEnglishAndChinese` |
 | INST01 | Claude install creates hooks | Managed entries exist | `internal/install` tests |
 | INST02 | Claude uninstall removes only managed hooks | Unrelated hooks preserved | `internal/install` tests |
 | INST03 | Codex install creates hooks | Managed entries exist | `internal/codexinstall` tests |

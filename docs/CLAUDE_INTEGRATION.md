@@ -72,6 +72,7 @@ Code provides a project `cwd`.
 ```json
 {
   "ask_on_intercept": true,
+  "language": "en",
   "snapshot_eviction_after": 20,
   "never_cache_bash_patterns": ["./check_sim_status", "tail sim.log"],
   "force_cache_bash_patterns": ["./run_eval --suite stable"],
@@ -173,3 +174,9 @@ are preserved.
   splice handles them conservatively and avoids claiming them as completed
   results.
 - Failed, interrupted, and timed-out results are never restored.
+- Subagent hook invocations carrying `agent_id`, `agent_type`,
+  `agent_transcript_path`, `is_subagent`, or a `/subagents/` transcript path
+  pass through without touching the parent session trail. For Claude Code issue
+  #91910 (subagent auto-compaction firing `PreCompact` without agent fields),
+  splice also checks whether a sibling `subagents/*.jsonl` file was updated
+  more recently than the main transcript before freezing.

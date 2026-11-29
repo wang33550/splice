@@ -1277,3 +1277,133 @@ func TestWatcherToolNameForStoreAndLogger(t *testing.T) {
 		t.Fatalf("bad logger output: %q", got)
 	}
 }
+
+func TestWatcherHandlesCodexCompactedAndDuplicateEventMsg(t *testing.T) {
+	t.Setenv("SPLICE_HOME", t.TempDir())
+	codexHome := t.TempDir()
+	t.Setenv("CODEX_HOME", codexHome)
+	cwd := t.TempDir()
+	sessionID := "sess-codex-0137-double-compact"
+
+	body := fmt.Sprintf(`{"timestamp":"2026-11-19T15:00:00.000Z","type":"session_meta","payload":{"id":%q,"session_id":%q,"cwd":%q}}
+{"timestamp":"2026-11-19T15:00:01.000Z","type":"response_item","payload":{"type":"function_call","call_id":"c1","name":"shell","arguments":"{\"command\":\"npm test\"}"}}
+{"timestamp":"2026-11-19T15:00:02.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"c1","output":"12 passed","exit_code":0}}
+{"timestamp":"2026-11-19T15:02:09.329Z","type":"compacted","payload":{"window_number":2,"replacement_history":[]}}
+{"timestamp":"2026-11-19T15:02:09.400Z","type":"event_msg","payload":{"type":"context_compacted"}}
+`, sessionID, sessionID, cwd)
+	writeRolloutFile(t, codexHome, sessionID, body)
+	writeMarker(t, sessionID, cwd)
+
+	w, err := New("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	w.PollInterval = 30 * time.Millisecond
+	var logs logSink
+	w.Logger = logs.logger
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- w.Run(ctx) }()
+
+	waitForLogged(t, &logs, "froze 1 trail events", 1, 10*time.Second, done)
+	waitForLogged(t, &logs, "skipped duplicate/empty compaction", 1, 10*time.Second, done)
+	stopWatcher(t, cancel, done, &logs)
+
+	st, err := store.OpenSession(sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	_, hash := FingerprintToolCallScoped("shell", `{"command":"npm test"}`, store.ProjectKey(cwd))
+	hit, err := st.LookupCachedHit(hash, nil, func(string) bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hit == nil || hit.Entry.Output != "12 passed" {
+		t.Fatalf("duplicate compaction marker should preserve frozen hit, got %+v", hit)
+	}
+}
+
+func TestWatcherPaginatedRolloutPreservesLiveTrailAcrossCompaction(t *testing.T) {
+	t.Setenv("SPLICE_HOME", t.TempDir())
+	codexHome := t.TempDir()
+	t.Setenv("CODEX_HOME", codexHome)
+	cwd := t.TempDir()
+	sessionID := "01a22314-a158-76e1-84a3-76c097e21178"
+	dateDir := filepath.Join(codexHome, "sessions", "2026", "11", "29")
+	if err := os.MkdirAll(dateDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	page1 := filepath.Join(dateDir, "rollout-2026-11-29T00-54-44-"+sessionID+".jsonl")
+	page1Body := fmt.Sprintf(`{"timestamp":"2026-11-29T00:54:44.000Z","type":"session_meta","payload":{"id":%q,"session_id":%q,"cwd":%q,"history_mode":"paginated"}}
+{"timestamp":"2026-11-29T00:55:00.000Z","type":"response_item","payload":{"type":"function_call","call_id":"c1","name":"shell","arguments":"{\"command\":\"npm test\"}"}}
+{"timestamp":"2026-11-29T00:55:02.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"c1","output":"paginated 12 passed","exit_code":0}}
+`, sessionID, sessionID, cwd)
+	if err := os.WriteFile(page1, []byte(page1Body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldTime := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(page1, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	writeMarker(t, sessionID, cwd)
+
+	w, err := New("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	w.PollInterval = 30 * time.Millisecond
+	var logs logSink
+	w.Logger = logs.logger
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- w.Run(ctx) }()
+
+	waitForLogged(t, &logs, "tailing "+sessionID, 1, 10*time.Second, done)
+	// Wait until watcher persists page1 cursor before creating page2.
+	waitFor(t, func() bool {
+		st, err := store.OpenSession(sessionID)
+		if err != nil {
+			return false
+		}
+		defer st.Close()
+		p, err := st.LastRolloutPath()
+		return err == nil && p == page1
+	}, 5*time.Second)
+
+	page2 := filepath.Join(dateDir, "rollout-2026-11-29T02-58-26-"+sessionID+"_01a22385-e105-73e0-8043-06eac6b89022.jsonl")
+	page2Body := fmt.Sprintf(`{"timestamp":"2026-11-29T02:58:26.000Z","type":"session_meta","payload":{"id":%q,"session_id":%q,"cwd":%q,"history_mode":"paginated"}}
+{"timestamp":"2026-11-29T02:58:27.000Z","type":"compacted","payload":{"window_number":2,"replacement_history":[]}}
+`, sessionID, sessionID, cwd)
+	if err := os.WriteFile(page2, []byte(page2Body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	newTime := time.Now().Add(time.Minute)
+	if err := os.Chtimes(page2, newTime, newTime); err != nil {
+		t.Fatal(err)
+	}
+
+	waitForLogged(t, &logs, "rollout changed, restarting tail", 1, 10*time.Second, done)
+	waitForLogged(t, &logs, "switched rollout file; preserving live trail", 1, 10*time.Second, done)
+	waitForLogged(t, &logs, "froze 1 trail events", 1, 10*time.Second, done)
+	stopWatcher(t, cancel, done, &logs)
+
+	st, err := store.OpenSession(sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	_, hash := FingerprintToolCallScoped("shell", `{"command":"npm test"}`, store.ProjectKey(cwd))
+	hit, err := st.LookupCachedHit(hash, nil, func(string) bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hit == nil || hit.Entry.Output != "paginated 12 passed" {
+		t.Fatalf("paginated rollout switch should preserve live_trail across compaction, got %+v", hit)
+	}
+}

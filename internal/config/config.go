@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Config is the structured form of the JSON file. Always treat zero values
@@ -19,6 +20,10 @@ type Config struct {
 	// permission prompt (true) or a hard deny with cached injection (false).
 	// Pointer so we can distinguish "absent" from "explicitly false".
 	AskOnIntercept *bool `json:"ask_on_intercept,omitempty"`
+
+	// Language sets the prompt language for runtime messages ("en" or "zh").
+	// Defaults to "en".
+	Language *string `json:"language,omitempty"`
 
 	// SnapshotEvictionAfter is the number of consecutive PreToolUse events
 	// after a compaction that may pass without producing a cache hit before
@@ -47,6 +52,7 @@ type Config struct {
 // Resolved holds the post-default decision values.
 type Resolved struct {
 	AskOnIntercept         bool
+	Language               string
 	SnapshotEvictionAfter  int
 	NeverCacheBashPatterns []string
 	ForceCacheBashPatterns []string
@@ -100,6 +106,9 @@ func mergeOver(base, top Config) Config {
 	if top.AskOnIntercept != nil {
 		base.AskOnIntercept = top.AskOnIntercept
 	}
+	if top.Language != nil {
+		base.Language = top.Language
+	}
 	if top.SnapshotEvictionAfter != nil {
 		base.SnapshotEvictionAfter = top.SnapshotEvictionAfter
 	}
@@ -115,6 +124,9 @@ func mergeOver(base, top Config) Config {
 	return base
 }
 
+// DefaultLanguage is the default language for runtime hook messages.
+const DefaultLanguage = "en"
+
 // DefaultSnapshotEvictionAfter is the threshold splice uses when the
 // user hasn't configured one. Tuned roughly to "a normal user takes
 // 20-ish tool calls to wander away from a topic" — small enough to
@@ -123,13 +135,25 @@ func mergeOver(base, top Config) Config {
 // calls) still get the cache benefit.
 const DefaultSnapshotEvictionAfter = 20
 
+func normalizeLanguage(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if s == "zh" || s == "chinese" || strings.HasPrefix(s, "zh-") || strings.HasPrefix(s, "zh_") {
+		return "zh"
+	}
+	return DefaultLanguage
+}
+
 func resolved(c Config) Resolved {
 	r := Resolved{
 		AskOnIntercept:        true, // default
+		Language:              DefaultLanguage,
 		SnapshotEvictionAfter: DefaultSnapshotEvictionAfter,
 	}
 	if c.AskOnIntercept != nil {
 		r.AskOnIntercept = *c.AskOnIntercept
+	}
+	if c.Language != nil && strings.TrimSpace(*c.Language) != "" {
+		r.Language = normalizeLanguage(*c.Language)
 	}
 	if c.SnapshotEvictionAfter != nil {
 		r.SnapshotEvictionAfter = *c.SnapshotEvictionAfter

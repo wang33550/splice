@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.5.3 - 2026-11-29
+
+Added:
+
+- Claude Code subagent hook isolation (`agent_id`, `agent_type`,
+  `agent_transcript_path`, `is_subagent`, and `/subagents/` transcript paths)
+  plus a recent subagent-transcript mtime guard for Claude Code issue #91910 so
+  subagent auto-compaction does not prematurely freeze the parent trail.
+- Codex `type: "compacted"` and `event_msg: context_compacted` rollout
+  compaction recognition, plus duplicate-empty compaction suppression via
+  `FreezePreCompactIfNonEmpty` so back-to-back markers do not wipe snapshots.
+- Paginated Codex rollout continuity in `codex-watch`: switching to a newer
+  rollout file for the same `session_id` preserves accumulated `live_trail`
+  across the file boundary.
+- Codex shell tool alias canonicalization (`shell`, `shell_command`,
+  `exec_command` -> `Bash`) and `cmd` argument normalization.
+- Configurable runtime prompt `language` (`"en"` default, `"zh"` supported) in
+  `~/.splice/config.json` and `<cwd>/.splice/config.json`.
+- Prebuilt binary download instructions in `README.md`.
+
+Fixed:
+
+- Hardened CI workflow actions and expanded runtime edge-branch and macOS `cwd`
+  path test coverage (`7796d91`, `e3a91c2`, `4686985`).
+
 ## v0.5.2 - 2026-05-22
 
 Added:

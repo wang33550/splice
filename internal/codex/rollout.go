@@ -340,9 +340,19 @@ func parseLine(raw []byte) (Event, error) {
 	case "session_meta", "session_metadata":
 		ev.Kind = KindSessionMeta
 		ev.SessionMeta = parseSessionMeta(probe)
-	case "context_compaction", "compaction", "compact":
+	case "context_compaction", "context_compacted", "compaction", "compacted", "compact":
 		ev.Kind = KindCompaction
 		ev.Compaction = &Compaction{Timestamp: ts}
+	case "event_msg", "event":
+		var payload map[string]json.RawMessage
+		if pl, ok := probe["payload"]; ok {
+			_ = json.Unmarshal(pl, &payload)
+		}
+		switch jsonString(payload, "type") {
+		case "context_compacted", "context_compaction", "compacted", "compaction":
+			ev.Kind = KindCompaction
+			ev.Compaction = &Compaction{Timestamp: ts}
+		}
 	case "response_item", "turn_item", "item":
 		// Need to look at payload.type to distinguish call vs result vs other.
 		var payload map[string]json.RawMessage

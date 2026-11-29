@@ -563,10 +563,57 @@ func (s *Store) FreezePreCompact() (rowsCopied int, err error) {
 		}
 	}()
 
+	rowsCopied, err = freezePreCompactTx(tx)
+	if err != nil {
+		return 0, err
+	}
+	if err = tx.Commit(); err != nil {
+		return 0, err
+	}
+	return rowsCopied, nil
+}
+
+// FreezePreCompactIfNonEmpty freezes live_trail only when it contains at least
+// one row. When live_trail is empty (e.g. a secondary compaction marker emitted
+// right after another compaction event), it returns skipped=true without
+// wiping the existing pre_compact_trail, cooldown, or eviction counter.
+func (s *Store) FreezePreCompactIfNonEmpty() (rowsCopied int, skipped bool, err error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, false, err
+	}
+	defer func() {
+		if err != nil {
+			_ = tx.Rollback()
+		}
+	}()
+
+	var count int
+	if err = tx.QueryRow(`SELECT COUNT(*) FROM live_trail`).Scan(&count); err != nil {
+		return 0, false, err
+	}
+	if count == 0 {
+		if err = tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+			return 0, false, err
+		}
+		return 0, true, nil
+	}
+
+	rowsCopied, err = freezePreCompactTx(tx)
+	if err != nil {
+		return 0, false, err
+	}
+	if err = tx.Commit(); err != nil {
+		return 0, false, err
+	}
+	return rowsCopied, false, nil
+}
+
+func freezePreCompactTx(tx *sql.Tx) (int, error) {
 	// Replace the prior snapshot wholesale. Real users essentially never
 	// try to re-use commands from across two compaction boundaries, so
 	// keeping multiple snapshots adds complexity without payoff.
-	if _, err = tx.Exec(`DELETE FROM pre_compact_trail`); err != nil {
+	if _, err := tx.Exec(`DELETE FROM pre_compact_trail`); err != nil {
 		return 0, err
 	}
 	res, err := tx.Exec(
@@ -581,17 +628,13 @@ func (s *Store) FreezePreCompact() (rowsCopied int, err error) {
 	}
 	n, _ := res.RowsAffected()
 
-	if _, err = tx.Exec(`DELETE FROM live_trail`); err != nil {
+	if _, err := tx.Exec(`DELETE FROM live_trail`); err != nil {
 		return 0, err
 	}
-	if _, err = tx.Exec(`DELETE FROM cooldown`); err != nil {
+	if _, err := tx.Exec(`DELETE FROM cooldown`); err != nil {
 		return 0, err
 	}
-	if err = writeMetaInt(tx, evictionKey, 0); err != nil {
-		return 0, err
-	}
-
-	if err = tx.Commit(); err != nil {
+	if err := writeMetaInt(tx, evictionKey, 0); err != nil {
 		return 0, err
 	}
 	return int(n), nil
@@ -1203,6 +1246,7 @@ func (s *Store) DropSnapshot() error {
 
 const lastOffsetKey = "rollout_last_offset"
 const lastCursorHashKey = "rollout_last_cursor_hash"
+const lastRolloutPathKey = "rollout_last_path"
 
 // LastRolloutOffset returns the last offset the watcher persisted, or
 // 0 if none. Used to resume tailing across watcher restarts without
@@ -1238,6 +1282,20 @@ func (s *Store) LastRolloutCursorHash() (string, error) {
 	return v, nil
 }
 
+// LastRolloutPath returns the last rollout file path the watcher persisted, or
+// empty string if none.
+func (s *Store) LastRolloutPath() (string, error) {
+	var v string
+	err := s.db.QueryRow(`SELECT value FROM meta WHERE key = ?`, lastRolloutPathKey).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return v, nil
+}
+
 // SetLastRolloutOffset persists the watcher's current rollout file
 // offset so a restart can resume without reprocessing.
 func (s *Store) SetLastRolloutOffset(off int64) error {
@@ -1251,6 +1309,16 @@ func (s *Store) SetLastRolloutOffset(off int64) error {
 // SetRolloutCursor persists the watcher's current rollout file offset plus a
 // checksum for the bytes immediately before that offset.
 func (s *Store) SetRolloutCursor(off int64, cursorHash string) error {
+	return s.setRolloutCursor(false, "", off, cursorHash)
+}
+
+// SetRolloutCursorForPath atomically persists the rollout path alongside its
+// byte offset and cursor checksum.
+func (s *Store) SetRolloutCursorForPath(path string, off int64, cursorHash string) error {
+	return s.setRolloutCursor(true, path, off, cursorHash)
+}
+
+func (s *Store) setRolloutCursor(withPath bool, path string, off int64, cursorHash string) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -1267,6 +1335,14 @@ func (s *Store) SetRolloutCursor(off int64, cursorHash string) error {
 		lastCursorHashKey, cursorHash,
 	); err != nil {
 		return err
+	}
+	if withPath {
+		if _, err := tx.Exec(
+			`INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)`,
+			lastRolloutPathKey, path,
+		); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

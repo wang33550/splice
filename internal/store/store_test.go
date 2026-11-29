@@ -1381,3 +1381,104 @@ func TestSameProjectDifferentConversationsAreIsolated(t *testing.T) {
 		t.Fatalf("session B must not see session A trail, got %+v", hitB)
 	}
 }
+
+func TestFreezePreCompactIfNonEmptyPreservesSnapshotWhenLiveEmpty(t *testing.T) {
+	st := newTestStore(t)
+	if err := st.AppendLiveTrail(TrailEntry{
+		ToolName: "Bash", ArgsHash: "h1",
+		ArgsJSON: `{"args":{"command":"npm test"},"tool":"Bash"}`,
+		Label:    "npm test", Status: StatusOK, ExitCode: nullInt(0), Output: "12 passed",
+		RecordedAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	copied, skipped, err := st.FreezePreCompactIfNonEmpty()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if skipped || copied != 1 {
+		t.Fatalf("first non-empty freeze = (%d, %v), want (1, false)", copied, skipped)
+	}
+	if err := st.AddCooldown("h1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.BumpEviction(); err != nil {
+		t.Fatal(err)
+	}
+
+	copied, skipped, err = st.FreezePreCompactIfNonEmpty()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !skipped || copied != 0 {
+		t.Fatalf("second empty freeze = (%d, %v), want (0, true)", copied, skipped)
+	}
+	hit, err := st.LookupCachedHit("h1", nil, func(string) bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hit == nil || hit.Entry.Output != "12 passed" {
+		t.Fatalf("empty freeze should preserve prior snapshot, got %+v", hit)
+	}
+	cooled, err := st.IsInCooldown("h1")
+	if err != nil || !cooled {
+		t.Fatalf("empty freeze should preserve cooldown, got %v, %v", cooled, err)
+	}
+
+	if err := st.AppendLiveTrail(TrailEntry{
+		ToolName: "Bash", ArgsHash: "h1",
+		ArgsJSON: `{"args":{"command":"npm test"},"tool":"Bash"}`,
+		Label:    "npm test", Status: StatusOK, ExitCode: nullInt(0), Output: "13 passed",
+		RecordedAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	copied, skipped, err = st.FreezePreCompactIfNonEmpty()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if skipped || copied != 1 {
+		t.Fatalf("non-empty replacement freeze = (%d, %v), want (1, false)", copied, skipped)
+	}
+	cooled, err = st.IsInCooldown("h1")
+	if err != nil || cooled {
+		t.Fatalf("non-empty freeze should reset cooldown, got %v, %v", cooled, err)
+	}
+	hit, err = st.LookupCachedHit("h1", nil, func(string) bool { return true })
+	if err != nil || hit == nil || hit.Entry.Output != "13 passed" {
+		t.Fatalf("non-empty freeze should replace snapshot, got %+v, %v", hit, err)
+	}
+}
+
+func TestRolloutCursorForPathPersists(t *testing.T) {
+	st, err := OpenSession("cursor-path-session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotPath, err := st.LastRolloutPath()
+	if err != nil || gotPath != "" {
+		t.Fatalf("initial LastRolloutPath = (%q, %v), want empty", gotPath, err)
+	}
+	if err := st.SetRolloutCursorForPath("/tmp/rollout-2.jsonl", 88, "hash-2"); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+
+	st2, err := OpenSession("cursor-path-session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st2.Close()
+	gotPath, err = st2.LastRolloutPath()
+	if err != nil || gotPath != "/tmp/rollout-2.jsonl" {
+		t.Fatalf("persisted LastRolloutPath = (%q, %v)", gotPath, err)
+	}
+	off, err := st2.LastRolloutOffset()
+	if err != nil || off != 88 {
+		t.Fatalf("persisted LastRolloutOffset = (%d, %v)", off, err)
+	}
+	ch, err := st2.LastRolloutCursorHash()
+	if err != nil || ch != "hash-2" {
+		t.Fatalf("persisted LastRolloutCursorHash = (%q, %v)", ch, err)
+	}
+}

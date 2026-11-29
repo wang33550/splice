@@ -216,3 +216,24 @@ func TestFingerprintComputeFromCodexRoundtrip(t *testing.T) {
 func jsonDecode(s string, v any) error {
 	return decodeJSONShim([]byte(s), v)
 }
+
+func TestFingerprintCodexShellAliases(t *testing.T) {
+	cShell, hShell := FingerprintToolCall("shell", `{"command":"npm test"}`)
+	cShellCmd, hShellCmd := FingerprintToolCall("shell_command", `{"command":"npm test"}`)
+	if cShell != cShellCmd || hShell != hShellCmd {
+		t.Fatalf("shell_command mismatch:\n  shell: %s / %s\n  cmd:   %s / %s", cShell, hShell, cShellCmd, hShellCmd)
+	}
+
+	cExec, hExec := FingerprintToolCall("exec_command", `{"cmd":"  npm test  "}`)
+	fExec, fhExec, err := fingerprint.Compute("Bash", map[string]any{"cmd": "npm test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cExec != fExec || hExec != fhExec {
+		t.Fatalf("exec_command mismatch:\n  codex: %s / %s\n  hook:  %s / %s", cExec, hExec, fExec, fhExec)
+	}
+
+	if got := LabelFromToolCall("exec_command", `{"cmd":"go test ./..."}`); got != "go test ./..." {
+		t.Fatalf("LabelFromToolCall(exec_command) = %q, want go test ./...", got)
+	}
+}

@@ -11,18 +11,29 @@ import "strings"
 // "permission_mode" and Codex sets "approval_mode" or includes the policy
 // in a top-level "policy" field (per developers.openai.com/codex docs).
 type PreToolUseInput struct {
-	SessionID      string         `json:"session_id"`
-	HookEventName  string         `json:"hook_event_name"`
-	Cwd            string         `json:"cwd"`
-	ToolUseID      string         `json:"tool_use_id,omitempty"`
-	CallID         string         `json:"call_id,omitempty"`
-	ID             string         `json:"id,omitempty"`
-	ToolName       string         `json:"tool_name"`
-	ToolInput      map[string]any `json:"tool_input"`
-	PermissionMode string         `json:"permission_mode,omitempty"`
-	ApprovalMode   string         `json:"approval_mode,omitempty"` // Codex variant
-	ApprovalPolicy string         `json:"approval_policy,omitempty"`
-	Policy         string         `json:"policy,omitempty"`
+	SessionID           string         `json:"session_id"`
+	HookEventName       string         `json:"hook_event_name"`
+	Cwd                 string         `json:"cwd"`
+	TranscriptPath      string         `json:"transcript_path,omitempty"`
+	AgentID             string         `json:"agent_id,omitempty"`
+	AgentType           string         `json:"agent_type,omitempty"`
+	AgentTranscriptPath string         `json:"agent_transcript_path,omitempty"`
+	IsSubagent          bool           `json:"is_subagent,omitempty"`
+	ToolUseID           string         `json:"tool_use_id,omitempty"`
+	CallID              string         `json:"call_id,omitempty"`
+	ID                  string         `json:"id,omitempty"`
+	ToolName            string         `json:"tool_name"`
+	ToolInput           map[string]any `json:"tool_input"`
+	PermissionMode      string         `json:"permission_mode,omitempty"`
+	ApprovalMode        string         `json:"approval_mode,omitempty"` // Codex variant
+	ApprovalPolicy      string         `json:"approval_policy,omitempty"`
+	Policy              string         `json:"policy,omitempty"`
+}
+
+// IsSubagentEvent reports whether this hook payload originated from a subagent
+// rather than the main session loop.
+func (in PreToolUseInput) IsSubagentEvent() bool {
+	return isSubagentPayload(in.AgentID, in.AgentType, in.AgentTranscriptPath, in.TranscriptPath, in.IsSubagent)
 }
 
 // IsBypassMode reports whether the host is running in a mode where
@@ -59,15 +70,26 @@ func (in PreToolUseInput) HostToolUseID() string {
 // PostToolUseInput is the stdin payload for PostToolUse. tool_response shape
 // varies by tool; we capture it as raw map and extract what's needed.
 type PostToolUseInput struct {
-	SessionID     string         `json:"session_id"`
-	HookEventName string         `json:"hook_event_name"`
-	Cwd           string         `json:"cwd"`
-	ToolUseID     string         `json:"tool_use_id,omitempty"`
-	CallID        string         `json:"call_id,omitempty"`
-	ID            string         `json:"id,omitempty"`
-	ToolName      string         `json:"tool_name"`
-	ToolInput     map[string]any `json:"tool_input"`
-	ToolResponse  map[string]any `json:"tool_response"`
+	SessionID           string         `json:"session_id"`
+	HookEventName       string         `json:"hook_event_name"`
+	Cwd                 string         `json:"cwd"`
+	TranscriptPath      string         `json:"transcript_path,omitempty"`
+	AgentID             string         `json:"agent_id,omitempty"`
+	AgentType           string         `json:"agent_type,omitempty"`
+	AgentTranscriptPath string         `json:"agent_transcript_path,omitempty"`
+	IsSubagent          bool           `json:"is_subagent,omitempty"`
+	ToolUseID           string         `json:"tool_use_id,omitempty"`
+	CallID              string         `json:"call_id,omitempty"`
+	ID                  string         `json:"id,omitempty"`
+	ToolName            string         `json:"tool_name"`
+	ToolInput           map[string]any `json:"tool_input"`
+	ToolResponse        map[string]any `json:"tool_response"`
+}
+
+// IsSubagentEvent reports whether this hook payload originated from a subagent
+// rather than the main session loop.
+func (in PostToolUseInput) IsSubagentEvent() bool {
+	return isSubagentPayload(in.AgentID, in.AgentType, in.AgentTranscriptPath, in.TranscriptPath, in.IsSubagent)
 }
 
 // HostToolUseID is the PostToolUse twin of PreToolUseInput.HostToolUseID.
@@ -85,12 +107,23 @@ func firstNonEmpty(values ...string) string {
 }
 
 // PreCompactInput is the stdin payload Claude Code sends for PreCompact.
-// Only session_id / cwd are interesting for splice's freeze action.
+// Only session_id / cwd / subagent metadata are interesting for splice's freeze action.
 type PreCompactInput struct {
-	SessionID     string `json:"session_id"`
-	HookEventName string `json:"hook_event_name"`
-	Cwd           string `json:"cwd"`
-	Trigger       string `json:"trigger,omitempty"` // "auto" | "manual"
+	SessionID           string `json:"session_id"`
+	HookEventName       string `json:"hook_event_name"`
+	Cwd                 string `json:"cwd"`
+	Trigger             string `json:"trigger,omitempty"` // "auto" | "manual"
+	TranscriptPath      string `json:"transcript_path,omitempty"`
+	AgentID             string `json:"agent_id,omitempty"`
+	AgentType           string `json:"agent_type,omitempty"`
+	AgentTranscriptPath string `json:"agent_transcript_path,omitempty"`
+	IsSubagent          bool   `json:"is_subagent,omitempty"`
+}
+
+// IsSubagentEvent reports whether this hook payload originated from a subagent
+// rather than the main session loop.
+func (in PreCompactInput) IsSubagentEvent() bool {
+	return isSubagentPayload(in.AgentID, in.AgentType, in.AgentTranscriptPath, in.TranscriptPath, in.IsSubagent)
 }
 
 // CodexPreToolUseOutput is what Codex CLI expects from a PreToolUse hook.
@@ -127,11 +160,32 @@ type CodexDecision struct {
 // across projects. On "clear" we also wipe this session's trails because the
 // model just lost its memory and any cached results would mislead it.
 type SessionStartInput struct {
-	SessionID      string `json:"session_id"`
-	HookEventName  string `json:"hook_event_name"`
-	Cwd            string `json:"cwd"`
-	Source         string `json:"source"`
-	TranscriptPath string `json:"transcript_path,omitempty"`
+	SessionID           string `json:"session_id"`
+	HookEventName       string `json:"hook_event_name"`
+	Cwd                 string `json:"cwd"`
+	Source              string `json:"source"`
+	TranscriptPath      string `json:"transcript_path,omitempty"`
+	AgentID             string `json:"agent_id,omitempty"`
+	AgentType           string `json:"agent_type,omitempty"`
+	AgentTranscriptPath string `json:"agent_transcript_path,omitempty"`
+	IsSubagent          bool   `json:"is_subagent,omitempty"`
+}
+
+// IsSubagentEvent reports whether this hook payload originated from a subagent
+// rather than the main session loop.
+func (in SessionStartInput) IsSubagentEvent() bool {
+	return isSubagentPayload(in.AgentID, in.AgentType, in.AgentTranscriptPath, in.TranscriptPath, in.IsSubagent)
+}
+
+func isSubagentPayload(agentID, agentType, agentTranscriptPath, transcriptPath string, isSubagent bool) bool {
+	if isSubagent {
+		return true
+	}
+	if firstNonEmpty(agentID, agentType, agentTranscriptPath) != "" {
+		return true
+	}
+	norm := strings.ReplaceAll(strings.TrimSpace(transcriptPath), "\\", "/")
+	return strings.Contains(norm, "/subagents/")
 }
 
 // PreToolUseOutput is the JSON we write to stdout. permissionDecision
@@ -168,6 +222,9 @@ func LabelFor(toolName string, toolInput map[string]any) string {
 	switch toolName {
 	case "Bash":
 		if v, ok := toolInput["command"].(string); ok {
+			return v
+		}
+		if v, ok := toolInput["cmd"].(string); ok {
 			return v
 		}
 	case "Read", "Write", "Edit", "NotebookEdit":

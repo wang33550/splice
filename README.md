@@ -9,7 +9,7 @@ splice records the pre-compaction causal trail through official hooks. If the
 post-compaction request is a safe duplicate, splice can restore the prior tool
 result instead of re-running it.
 
-Current release: `v0.5.2`.
+Current release: `v0.5.3`.
 
 ## Status
 
@@ -48,10 +48,39 @@ retriever. It only acts around compaction boundaries.
 
 ## Install
 
-From source:
+### Prebuilt binaries (recommended)
+
+Download the archive for your platform from
+[GitHub Releases](https://github.com/wang33550/splice/releases/latest):
+
+- `splice-linux-amd64.tar.gz`
+- `splice-linux-arm64.tar.gz`
+- `splice-darwin-amd64.tar.gz`
+- `splice-darwin-arm64.tar.gz`
+- `splice-windows-amd64.zip`
+- `checksums.txt`
+
+macOS / Linux example (replace `linux-amd64` with your platform):
 
 ```bash
-go install github.com/wang33550/splice/cmd/splice@v0.5.2
+curl -fsSLO https://github.com/wang33550/splice/releases/download/v0.5.3/splice-linux-amd64.tar.gz
+tar -xzf splice-linux-amd64.tar.gz
+sudo mv splice-linux-amd64/splice /usr/local/bin/splice
+splice version
+```
+
+Windows PowerShell example:
+
+```powershell
+Invoke-WebRequest -Uri https://github.com/wang33550/splice/releases/download/v0.5.3/splice-windows-amd64.zip -OutFile splice-windows-amd64.zip
+Expand-Archive splice-windows-amd64.zip -DestinationPath $env:LOCALAPPDATA\splice -Force
+# Add $env:LOCALAPPDATA\splice\splice-windows-amd64 to PATH, or run splice.exe directly
+```
+
+### From source
+
+```bash
+go install github.com/wang33550/splice/cmd/splice@v0.5.3
 splice version
 ```
 
@@ -141,6 +170,7 @@ global config only.
 ```json
 {
   "ask_on_intercept": true,
+  "language": "en",
   "snapshot_eviction_after": 20,
   "never_cache_bash_patterns": ["./check_sim_status", "tail sim.log"],
   "force_cache_bash_patterns": ["./run_eval --suite stable"],
@@ -151,6 +181,8 @@ global config only.
 - `ask_on_intercept`: default `true`. Ask the host/user before reusing a
   duplicate result. In bypass modes, splice automatically degrades to deny +
   context injection because the host may swallow ask decisions.
+- `language`: default `"en"`. Prompt language for runtime hook messages and
+  injected context (`"en"` for English, `"zh"` for Chinese).
 - `snapshot_eviction_after`: default `20`. Drop a frozen snapshot after N
   consecutive post-compaction tool calls do not hit it. Set `0` to disable.
 - `never_cache_bash_patterns`: project-specific live/status commands that
@@ -194,6 +226,11 @@ Scenario coverage is tracked in
 - Codex rollout parsing depends on private rollout JSONL shape and may need
   updates if Codex changes it. The watcher handles normal truncation,
   replacement, restart, and stale-marker cleanup defensively.
+- Claude Code subagent hooks carrying agent metadata (`agent_id`, `agent_type`,
+  `agent_transcript_path`, `is_subagent`, or `/subagents/` transcript paths)
+  are isolated from the parent session. For Claude Code issue #91910 (where
+  subagent auto-compaction omits agent fields), `pre-compact` uses a recent
+  subagent-transcript mtime guard to avoid prematurely freezing the main trail.
 - Trail state is scoped to the current session and the latest compaction window.
 - `~/.splice/` can contain sensitive tool output and should stay local.
 

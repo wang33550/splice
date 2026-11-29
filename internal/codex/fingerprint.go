@@ -29,7 +29,7 @@ func FingerprintToolCall(toolName, argsJSON string) (canonical, hexHash string) 
 // every tool call, so the watcher supplies it from session metadata.
 func FingerprintToolCallScoped(toolName, argsJSON, scope string) (canonical, hexHash string) {
 	args := decodeArgs(argsJSON)
-	canonName := canonicalToolName(toolName)
+	canonName := CanonicalToolName(toolName)
 	canonical, hash, err := fingerprint.ComputeScoped(canonName, args, scope)
 	if err != nil {
 		// fingerprint.Compute only fails on JSON marshal errors of bizarre
@@ -43,11 +43,15 @@ func FingerprintToolCallScoped(toolName, argsJSON, scope string) (canonical, hex
 	return canonical, hash
 }
 
-func canonicalToolName(name string) string {
-	if name == "shell" {
+// CanonicalToolName folds Codex shell tool aliases ("shell", "shell_command",
+// "exec_command") to "Bash" so rollout and hook events share the same identity.
+func CanonicalToolName(name string) string {
+	switch name {
+	case "shell", "shell_command", "exec_command":
 		return "Bash"
+	default:
+		return name
 	}
-	return name
 }
 
 // decodeArgs parses Codex's argument JSON into a map. Codex stores args as
@@ -75,6 +79,9 @@ func LabelFromToolCall(toolName, argsJSON string) string {
 		return ""
 	}
 	if cmd, ok := m["command"].(string); ok && cmd != "" {
+		return cmd
+	}
+	if cmd, ok := m["cmd"].(string); ok && cmd != "" {
 		return cmd
 	}
 	if fp, ok := m["file_path"].(string); ok && fp != "" {

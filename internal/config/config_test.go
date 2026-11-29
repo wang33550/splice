@@ -123,4 +123,45 @@ func TestLoadEmptyCwdReturnsDefaults(t *testing.T) {
 	if !r.AskOnIntercept {
 		t.Errorf("empty cwd path should fall through to defaults; got %v", r.AskOnIntercept)
 	}
+	if r.Language != DefaultLanguage {
+		t.Errorf("default Language = %q, want %q", r.Language, DefaultLanguage)
+	}
+}
+
+func TestLoadLanguageNormalizationAndOverride(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	if err := os.MkdirAll(filepath.Join(home, ".splice"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".splice", "config.json"),
+		[]byte(`{"language":"zh-CN"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cwd := t.TempDir()
+	r, err := Load(cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Language != "zh" {
+		t.Fatalf("global zh-CN should normalize to zh, got %q", r.Language)
+	}
+
+	if err := os.MkdirAll(filepath.Join(cwd, ".splice"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cwd, ".splice", "config.json"),
+		[]byte(`{"language":"en-US"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r, err = Load(cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Language != "en" {
+		t.Fatalf("project en-US should override global zh and normalize to en, got %q", r.Language)
+	}
 }

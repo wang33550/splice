@@ -421,7 +421,7 @@ func TestPreCompactCacheHitAsks(t *testing.T) {
 	if hit.HookSpecificOutput.PermissionDecision != "ask" {
 		t.Fatalf("expected ask, got %+v", hit.HookSpecificOutput)
 	}
-	if !strings.Contains(hit.HookSpecificOutput.PermissionDecisionReason, "压缩后重复执行") {
+	if !strings.Contains(hit.HookSpecificOutput.PermissionDecisionReason, "detected a duplicate tool call after context compaction") {
 		t.Fatalf("ask reason missing splice header: %q", hit.HookSpecificOutput.PermissionDecisionReason)
 	}
 	if !strings.Contains(hit.HookSpecificOutput.PermissionDecisionReason, "12 passed") {
@@ -462,7 +462,7 @@ func TestInterceptedTerminalHitDoesNotBecomeInFlightOnNextCompaction(t *testing.
 	if !strings.Contains(got.HookSpecificOutput.AdditionalContext, "12 passed") {
 		t.Fatalf("preserved terminal output missing from context:\n%s", got.HookSpecificOutput.AdditionalContext)
 	}
-	if strings.Contains(got.HookSpecificOutput.AdditionalContext, "上次启动") {
+	if strings.Contains(got.HookSpecificOutput.AdditionalContext, "Previously started") {
 		t.Fatalf("intercepted terminal hit should not become in-flight:\n%s", got.HookSpecificOutput.AdditionalContext)
 	}
 }
@@ -491,7 +491,7 @@ func TestCodexInterceptedTerminalHitDoesNotBecomeInFlightOnNextCompaction(t *tes
 	if !strings.Contains(got.HookSpecificOutput.AdditionalContext, "12 passed") {
 		t.Fatalf("preserved Codex terminal output missing from context:\n%s", got.HookSpecificOutput.AdditionalContext)
 	}
-	if strings.Contains(got.HookSpecificOutput.AdditionalContext, "上次启动") {
+	if strings.Contains(got.HookSpecificOutput.AdditionalContext, "Previously started") {
 		t.Fatalf("Codex intercepted terminal hit should not become in-flight:\n%s", got.HookSpecificOutput.AdditionalContext)
 	}
 }
@@ -602,7 +602,7 @@ func TestReadOnlyBashAfterDoesNotFence(t *testing.T) {
 		t.Fatalf("expected cached output in ask reason: %q", got.HookSpecificOutput.PermissionDecisionReason)
 	}
 	ctx := got.HookSpecificOutput.AdditionalContext
-	for _, want := range []string{"12 passed", "git status --porcelain", "ls -la", "total 0", "压缩前历史结果"} {
+	for _, want := range []string{"12 passed", "git status --porcelain", "ls -la", "total 0", "pre-compaction historical"} {
 		if !strings.Contains(ctx, want) {
 			t.Fatalf("expected terminal context to include %q, got:\n%s", want, ctx)
 		}
@@ -640,7 +640,7 @@ func TestTerminalHitInjectsFullPostCallTrail(t *testing.T) {
 	}
 	ctx := got.HookSpecificOutput.AdditionalContext
 	for _, want := range []string{
-		"重复调用：npm test",
+		"Repeated call: npm test",
 		"12 passed",
 		"git status --porcelain",
 		"clean",
@@ -648,7 +648,7 @@ func TestTerminalHitInjectsFullPostCallTrail(t *testing.T) {
 		"progress=80%",
 		"/tmp/notes.md",
 		"next conclusion",
-		"如需要当前状态应重新查询",
+		"re-queried if current state is needed",
 	} {
 		if !strings.Contains(ctx, want) {
 			t.Fatalf("terminal context missing %q in:\n%s", want, ctx)
@@ -779,7 +779,7 @@ func TestConfiguredNeverCacheUnknownStatusDoesNotFenceStableHit(t *testing.T) {
 		t.Fatalf("configured status query should not fence stable hit; got %+v", got.HookSpecificOutput)
 	}
 	ctx := got.HookSpecificOutput.AdditionalContext
-	for _, want := range []string{"12 passed", "./check_sim_status", "progress=80%", "如需要当前状态应重新查询"} {
+	for _, want := range []string{"12 passed", "./check_sim_status", "progress=80%", "re-queried if current state is needed"} {
 		if !strings.Contains(ctx, want) {
 			t.Fatalf("terminal context missing %q in:\n%s", want, ctx)
 		}
@@ -1416,7 +1416,7 @@ func TestClearDropsHashOnlyPostToolUseEvenWithNewPending(t *testing.T) {
 	if got.HookSpecificOutput.PermissionDecision != "" {
 		t.Fatalf("hash-only post-clear command is ambiguous and should not cache-hit, got %+v", got.HookSpecificOutput)
 	}
-	if !strings.Contains(got.HookSpecificOutput.AdditionalContext, "压缩前未拿到完成结果") {
+	if !strings.Contains(got.HookSpecificOutput.AdditionalContext, "without a completed result before compaction") {
 		t.Fatalf("hash-only post-clear command should degrade to in-flight notice, got:\n%s", got.HookSpecificOutput.AdditionalContext)
 	}
 	if strings.Contains(got.HookSpecificOutput.AdditionalContext, "ambiguous result after clear") {
@@ -1494,7 +1494,7 @@ func TestPostToolUseWithToolUseIDAfterCompactSupersedesInFlightSnapshot(t *testi
 	if !strings.Contains(got.HookSpecificOutput.AdditionalContext, "12 passed after compact") {
 		t.Fatalf("late terminal result missing from context:\n%s", got.HookSpecificOutput.AdditionalContext)
 	}
-	if strings.Contains(got.HookSpecificOutput.AdditionalContext, "上次启动") {
+	if strings.Contains(got.HookSpecificOutput.AdditionalContext, "Previously started") {
 		t.Fatalf("should not emit in-flight warning after ID-paired terminal result:\n%s", got.HookSpecificOutput.AdditionalContext)
 	}
 }
@@ -1567,7 +1567,7 @@ func TestCodexPostToolUseWithToolUseIDAfterCompactSupersedesInFlightSnapshot(t *
 	if !strings.Contains(got.HookSpecificOutput.AdditionalContext, "12 passed after compact") {
 		t.Fatalf("late Codex terminal result missing from context:\n%s", got.HookSpecificOutput.AdditionalContext)
 	}
-	if strings.Contains(got.HookSpecificOutput.AdditionalContext, "上次启动") {
+	if strings.Contains(got.HookSpecificOutput.AdditionalContext, "Previously started") {
 		t.Fatalf("Codex should not emit in-flight warning after ID-paired terminal result:\n%s", got.HookSpecificOutput.AdditionalContext)
 	}
 }
@@ -1730,11 +1730,11 @@ func TestInFlightAloneEmitsNotify(t *testing.T) {
 		t.Fatalf("in-flight must not deny/ask; got decision=%q",
 			got.HookSpecificOutput.PermissionDecision)
 	}
-	if !strings.Contains(got.HookSpecificOutput.AdditionalContext, "上次启动") {
+	if !strings.Contains(got.HookSpecificOutput.AdditionalContext, "Previously started") {
 		t.Fatalf("expected in-flight notice; got %q",
 			got.HookSpecificOutput.AdditionalContext)
 	}
-	if !strings.Contains(got.HookSpecificOutput.AdditionalContext, "未观察到其他工具调用") {
+	if !strings.Contains(got.HookSpecificOutput.AdditionalContext, "No other tool calls were observed") {
 		t.Fatalf("expected empty after_P branch text; got %q",
 			got.HookSpecificOutput.AdditionalContext)
 	}
@@ -1771,10 +1771,10 @@ func TestInFlightWithFollowupEmitsCausalChain(t *testing.T) {
 			got.HookSpecificOutput.PermissionDecision)
 	}
 	ctx := got.HookSpecificOutput.AdditionalContext
-	if !strings.Contains(ctx, "上次启动") {
+	if !strings.Contains(ctx, "Previously started") {
 		t.Fatalf("missing in-flight prefix: %q", ctx)
 	}
-	if !strings.Contains(ctx, "依次发生了") {
+	if !strings.Contains(ctx, "following tool calls ran") {
 		t.Fatalf("expected non-empty after_P branch; got %q", ctx)
 	}
 	// At least the followup commands' tool names must be visible.
@@ -1821,7 +1821,7 @@ func TestPostToolUseAfterCompactSupersedesInFlightSnapshot(t *testing.T) {
 			t.Fatalf("terminal context missing %q in:\n%s", want, ctx)
 		}
 	}
-	if strings.Contains(ctx, "上次启动") {
+	if strings.Contains(ctx, "Previously started") {
 		t.Fatalf("should not emit in-flight warning after terminal PostToolUse arrived:\n%s", ctx)
 	}
 }
@@ -1905,7 +1905,7 @@ func TestCodexPreToolUseConsumesWatcherRecoveredLateResult(t *testing.T) {
 			t.Fatalf("watcher recovered context missing %q in:\n%s", want, ctx)
 		}
 	}
-	if strings.Contains(ctx, "上次启动") {
+	if strings.Contains(ctx, "Previously started") {
 		t.Fatalf("should not emit stale in-flight warning after recovered terminal result:\n%s", ctx)
 	}
 }
@@ -1980,7 +1980,7 @@ func TestCodexHookAndWatcherDoubleSourcePrefersTerminalResult(t *testing.T) {
 	if !strings.Contains(got.HookSpecificOutput.AdditionalContext, "hook terminal result") {
 		t.Fatalf("expected terminal output in context, got:\n%s", got.HookSpecificOutput.AdditionalContext)
 	}
-	if strings.Contains(got.HookSpecificOutput.AdditionalContext, "上次启动") {
+	if strings.Contains(got.HookSpecificOutput.AdditionalContext, "Previously started") {
 		t.Fatalf("duplicate running row must not produce stale in-flight warning:\n%s", got.HookSpecificOutput.AdditionalContext)
 	}
 }
@@ -2028,12 +2028,12 @@ func TestCodexDoubleSourceSkipsDuplicateRunningButKeepsLaterContext(t *testing.T
 		t.Fatalf("expected terminal result to win over duplicate running row, got %+v", got.HookSpecificOutput)
 	}
 	ctx := got.HookSpecificOutput.AdditionalContext
-	for _, want := range []string{"hook terminal result", "以下 1 个工具事件", "/tmp/after.md", "post duplicate note"} {
+	for _, want := range []string{"hook terminal result", "1 follow-up tool event(s)", "/tmp/after.md", "post duplicate note"} {
 		if !strings.Contains(ctx, want) {
 			t.Fatalf("terminal context missing %q in:\n%s", want, ctx)
 		}
 	}
-	if strings.Contains(ctx, "上次启动") {
+	if strings.Contains(ctx, "Previously started") {
 		t.Fatalf("duplicate running row must not produce stale in-flight warning:\n%s", ctx)
 	}
 }
@@ -2595,4 +2595,231 @@ func withTempCwd(t *testing.T, cwd string) {
 			t.Fatalf("restore cwd: %v", err)
 		}
 	})
+}
+
+func TestSubagentPreCompactExplicitFieldsIgnored(t *testing.T) {
+	cwd := t.TempDir()
+	session := "sess-SUBAGENT-EXPLICIT"
+
+	runPreToolUseForTest(t, preToolUseJSON(t, cwd, session, "npm test"))
+	runPostToolUseForTest(t, postToolUseJSON(t, cwd, session, "npm test", map[string]any{
+		"exit_code": 0, "output": "main session ok",
+	}))
+
+	// Subagent compaction carries agent_id — must NOT freeze main live_trail.
+	runPreCompactForTest(t, marshalJSON(t, map[string]any{
+		"session_id":      session,
+		"hook_event_name": "PreCompact",
+		"cwd":             cwd,
+		"trigger":         "auto",
+		"agent_id":        "agent-123",
+		"agent_type":      "Explore",
+	}))
+
+	st, err := store.OpenSession(session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	has, err := st.HasPreCompactTrail()
+	_ = st.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if has {
+		t.Fatal("subagent PreCompact with agent_id must not freeze parent live_trail")
+	}
+
+	// Real main-loop PreCompact freezes the parent live_trail and restores hit.
+	runPreCompactForTest(t, preCompactJSON(t, cwd, session))
+	got := runPreToolUseForTest(t, preToolUseJSON(t, cwd, session, "npm test"))
+	if got.HookSpecificOutput.PermissionDecision != "ask" {
+		t.Fatalf("expected parent hit after real PreCompact, got %+v", got.HookSpecificOutput)
+	}
+	if !strings.Contains(got.HookSpecificOutput.AdditionalContext, "main session ok") {
+		t.Fatalf("missing parent output in context:\n%s", got.HookSpecificOutput.AdditionalContext)
+	}
+}
+
+func TestSubagentPreCompactHeuristic91910Ignored(t *testing.T) {
+	cwd := t.TempDir()
+	session := "sess-SUBAGENT-91910"
+	projDir := t.TempDir()
+	mainTranscript := filepath.Join(projDir, session+".jsonl")
+	subDir := filepath.Join(projDir, session, "subagents")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	subTranscript := filepath.Join(subDir, "agent-1.jsonl")
+	if err := os.WriteFile(mainTranscript, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(subTranscript, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now()
+	oldMain := now.Add(-10 * time.Second)
+	freshSub := now.Add(-200 * time.Millisecond)
+	if err := os.Chtimes(mainTranscript, oldMain, oldMain); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(subTranscript, freshSub, freshSub); err != nil {
+		t.Fatal(err)
+	}
+
+	runPreToolUseForTest(t, preToolUseJSON(t, cwd, session, "npm test"))
+	runPostToolUseForTest(t, postToolUseJSON(t, cwd, session, "npm test", map[string]any{
+		"exit_code": 0, "output": "main heuristic ok",
+	}))
+
+	// Issue #91910: auto PreCompact with parent's transcript_path and no agent fields,
+	// while subagents/agent-1.jsonl was just written and main transcript is older.
+	runPreCompactForTest(t, marshalJSON(t, map[string]any{
+		"session_id":      session,
+		"hook_event_name": "PreCompact",
+		"cwd":             cwd,
+		"trigger":         "auto",
+		"transcript_path": mainTranscript,
+	}))
+
+	st, err := store.OpenSession(session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	has, err := st.HasPreCompactTrail()
+	_ = st.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if has {
+		t.Fatal("heuristic #91910 guard should skip subagent auto-compaction")
+	}
+
+	// Manual trigger must NOT be skipped by the heuristic.
+	runPreCompactForTest(t, marshalJSON(t, map[string]any{
+		"session_id":      session,
+		"hook_event_name": "PreCompact",
+		"cwd":             cwd,
+		"trigger":         "manual",
+		"transcript_path": mainTranscript,
+	}))
+	st, err = store.OpenSession(session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	has, err = st.HasPreCompactTrail()
+	_ = st.Close()
+	if err != nil || !has {
+		t.Fatalf("manual PreCompact must not be skipped (has=%v, err=%v)", has, err)
+	}
+
+	// When main transcript itself is also fresh, auto PreCompact must proceed normally.
+	freshMain := time.Now().Add(-100 * time.Millisecond)
+	if err := os.Chtimes(mainTranscript, freshMain, freshMain); err != nil {
+		t.Fatal(err)
+	}
+	runPreToolUseForTest(t, preToolUseJSON(t, cwd, session, "go test ./..."))
+	runPostToolUseForTest(t, postToolUseJSON(t, cwd, session, "go test ./...", map[string]any{
+		"exit_code": 0, "output": "fresh main auto ok",
+	}))
+	runPreCompactForTest(t, marshalJSON(t, map[string]any{
+		"session_id":      session,
+		"hook_event_name": "PreCompact",
+		"cwd":             cwd,
+		"trigger":         "auto",
+		"transcript_path": mainTranscript,
+	}))
+	got := runPreToolUseForTest(t, preToolUseJSON(t, cwd, session, "go test ./..."))
+	if got.HookSpecificOutput.PermissionDecision != "ask" || !strings.Contains(got.HookSpecificOutput.AdditionalContext, "fresh main auto ok") {
+		t.Fatalf("auto PreCompact when main transcript is fresh should freeze normally, got %+v", got.HookSpecificOutput)
+	}
+}
+
+func TestSubagentPrePostAndSessionStartIgnored(t *testing.T) {
+	cwd := t.TempDir()
+	session := "sess-SUBAGENT-HOOKS"
+	if err := os.MkdirAll(filepath.Join(cwd, ".splice"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cwd, ".splice", "config.json"),
+		[]byte(`{"snapshot_eviction_after": 2}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	runPreToolUseForTest(t, preToolUseJSON(t, cwd, session, "npm test"))
+	runPostToolUseForTest(t, postToolUseJSON(t, cwd, session, "npm test", map[string]any{
+		"exit_code": 0, "output": "main result",
+	}))
+	runPreCompactForTest(t, preCompactJSON(t, cwd, session))
+
+	// Subagent SessionStart(clear) must NOT wipe parent trail.
+	runSessionStartForTest(t, marshalJSON(t, map[string]any{
+		"session_id":      session,
+		"hook_event_name": "SessionStart",
+		"cwd":             cwd,
+		"source":          "clear",
+		"agent_id":        "sub-1",
+	}))
+
+	// Subagent Edit + read-only Bash must NOT fence parent, intercept, or bump eviction.
+	for i := 0; i < 3; i++ {
+		subPre := runPreToolUseForTest(t, marshalJSON(t, map[string]any{
+			"session_id":      session,
+			"hook_event_name": "PreToolUse",
+			"cwd":             cwd,
+			"agent_id":        "sub-1",
+			"tool_name":       "Bash",
+			"tool_input":      map[string]any{"command": "npm test"},
+		}))
+		if subPre.HookSpecificOutput.PermissionDecision != "" || subPre.HookSpecificOutput.AdditionalContext != "" {
+			t.Fatalf("subagent PreToolUse should pass through cleanly, got %+v", subPre.HookSpecificOutput)
+		}
+		runPostToolUseForTest(t, marshalJSON(t, map[string]any{
+			"session_id":      session,
+			"hook_event_name": "PostToolUse",
+			"cwd":             cwd,
+			"agent_id":        "sub-1",
+			"tool_name":       "Edit",
+			"tool_input":      map[string]any{"file_path": "/tmp/sub-only.go"},
+			"tool_response":   map[string]any{"output": "ok"},
+		}))
+	}
+
+	// Main session repeat must still hit!
+	got := runPreToolUseForTest(t, preToolUseJSON(t, cwd, session, "npm test"))
+	if got.HookSpecificOutput.PermissionDecision != "ask" {
+		t.Fatalf("parent hit should survive subagent hooks, got %+v", got.HookSpecificOutput)
+	}
+	if !strings.Contains(got.HookSpecificOutput.AdditionalContext, "main result") {
+		t.Fatalf("missing parent output in context:\n%s", got.HookSpecificOutput.AdditionalContext)
+	}
+}
+
+func TestConfigLanguageChinese(t *testing.T) {
+	cwd := t.TempDir()
+	session := "sess-LANG-ZH"
+	if err := os.MkdirAll(filepath.Join(cwd, ".splice"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cwd, ".splice", "config.json"),
+		[]byte(`{"language": "zh"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	runPreToolUseForTest(t, preToolUseJSON(t, cwd, session, "npm test"))
+	runPostToolUseForTest(t, postToolUseJSON(t, cwd, session, "npm test", map[string]any{
+		"exit_code": 0, "output": "12 passed",
+	}))
+	runPreCompactForTest(t, preCompactJSON(t, cwd, session))
+
+	got := runPreToolUseForTest(t, preToolUseJSON(t, cwd, session, "npm test"))
+	if got.HookSpecificOutput.PermissionDecision != "ask" {
+		t.Fatalf("expected ask, got %+v", got.HookSpecificOutput)
+	}
+	if !strings.Contains(got.HookSpecificOutput.PermissionDecisionReason, "检测到压缩后重复执行") {
+		t.Fatalf("expected Chinese ask reason, got:\n%s", got.HookSpecificOutput.PermissionDecisionReason)
+	}
+	if !strings.Contains(got.HookSpecificOutput.AdditionalContext, "重复调用：npm test") {
+		t.Fatalf("expected Chinese additionalContext, got:\n%s", got.HookSpecificOutput.AdditionalContext)
+	}
 }
