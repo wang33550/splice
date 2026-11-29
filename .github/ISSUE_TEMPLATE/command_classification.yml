@@ -1,0 +1,38 @@
+name: Command classification feedback
+description: Report a Bash command that splice should treat as ReadOnly, VolatileReadOnly, or SideEffect.
+title: "[classify] "
+labels: ["enhancement", "classify"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Help improve splice's deterministic Bash classifier! Please make sure the command example contains no secrets or internal URLs.
+  - type: input
+    id: command
+    attributes:
+      label: Exact Bash command (sanitized)
+      placeholder: "e.g. go test ./... 2>&1 | tail -n 30"
+    validations:
+      required: true
+  - type: dropdown
+    id: expected_policy
+    attributes:
+      label: Expected policy
+      options:
+        - ReadOnly (safe to restore after compaction if no files changed)
+        - VolatileReadOnly (safe after another command, but must re-run itself)
+        - SideEffect (must invalidate older cached facts)
+    validations:
+      required: true
+  - type: textarea
+    id: rationale
+    attributes:
+      label: Why this classification makes sense
+      description: Explain what the command reads or mutates and why caching/fencing it behaves this way.
+    validations:
+      required: true
+  - type: input
+    id: host
+    attributes:
+      label: Host & OS
+      placeholder: "e.g. Claude Code 2.1.330 on Linux"

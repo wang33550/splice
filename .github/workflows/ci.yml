@@ -22,7 +22,12 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - run: go test ./...
+      - name: Run tests (with race detector on Unix)
+        if: matrix.os != 'windows-latest'
+        run: go test -race ./...
+      - name: Run tests (Windows)
+        if: matrix.os == 'windows-latest'
+        run: go test ./...
       - run: go vet ./...
 
   cross-build:

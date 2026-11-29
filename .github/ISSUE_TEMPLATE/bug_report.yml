@@ -1,0 +1,46 @@
+name: Bug report
+description: Report a hook protocol mismatch, missed interception, false cache reuse, or watcher issue.
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please strip any private paths, secrets, or sensitive command output before submitting.
+  - type: dropdown
+    id: host
+    attributes:
+      label: Host agent
+      options:
+        - Claude Code
+        - Codex CLI
+        - Codex Desktop / VS Code Extension
+        - Both Claude Code and Codex
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions (splice, host, OS)
+      placeholder: "e.g. splice 0.5.3, claude 2.1.330 / codex 0.137.0, macOS 15 arm64"
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: Relevant .splice/config.json (if any)
+      placeholder: "Paste sanitized config or leave blank for defaults."
+      render: json
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: What happened vs what you expected
+      description: Include the commands run around compaction and whether splice missed an intercept or falsely reused a stale result.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Sanitized logs or hook payload
+      description: Optional excerpts from stderr or ~/.splice/codex-watch.log.
+      render: text

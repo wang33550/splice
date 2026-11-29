@@ -1314,7 +1314,7 @@ func TestRuntimePathHelpersUseSpliceHome(t *testing.T) {
 }
 
 func TestWriteSessionMetaAndProjectKey(t *testing.T) {
-	cwd := filepath.Join("C:", "Users", "HP", "Project")
+	cwd := filepath.Join("C:", "Users", "dev", "Project")
 	sessionID := "meta/session:id"
 	if err := WriteSessionMeta(cwd, sessionID); err != nil {
 		t.Fatal(err)
